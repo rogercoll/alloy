@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -81,9 +82,8 @@ func (p *PPROFReporter) ReportTraceEvent(trace *libpf.Trace, meta *samples.Trace
 	if meta.ProfileType == nil {
 		return fmt.Errorf("skip reporting trace: profile type is nil")
 	}
-	// Each pprof profile has a single sample type, see ProfileBuilders.BuilderForSample
-	if n := len(meta.ProfileType.SampleTypes); n != 1 {
-		return fmt.Errorf("skip reporting trace: %d sample types, expected 1", n)
+	if len(meta.ProfileType.SampleTypes) == 0 {
+		return fmt.Errorf("skip reporting trace: no sample types")
 	}
 
 	key := samples.ResourceKey{
@@ -114,6 +114,8 @@ func (p *PPROFReporter) ReportTraceEvent(trace *libpf.Trace, meta *samples.Trace
 		CPU:     int64(meta.CPU),
 		SpanID:  meta.SpanID,
 		TraceID: meta.TraceID,
+		// Probe attributes, such as the GPU that did the work, keep samples apart
+		SampleAttrs: meta.SampleAttrs,
 	}
 	if events, exists := rtp.Events[meta.ProfileType][sampleKey]; exists {
 		events.Timestamps = append(events.Timestamps, uint64(meta.Timestamp))
@@ -129,6 +131,10 @@ func (p *PPROFReporter) ReportTraceEvent(trace *libpf.Trace, meta *samples.Trace
 	}
 	return nil
 }
+
+// SetSnapshotSource is a no-op: pyroscope.ebpf enables no probe that produces
+// snapshot profiles (such as heap), only event profiles.
+func (p *PPROFReporter) SetSnapshotSource(samples.SnapshotSource) {}
 
 func (p *PPROFReporter) Start(ctx context.Context) error {
 	ctx, cancelReporting := context.WithCancel(ctx)
@@ -220,18 +226,22 @@ func (p *PPROFReporter) createProfile(resourceKey samples.ResourceKey, profileTy
 		if sampleKey.TraceID != libpf.InvalidTraceID {
 			sampleLabels["trace_id"] = []string{hex.EncodeToString(sampleKey.TraceID[:])}
 		}
+		for _, kv := range sampleKey.SampleAttrs.ToSlice() {
+			// hw.id -> hw_id: Pyroscope label names allow no dots
+			sampleLabels[strings.ReplaceAll(string(kv.Key), ".", "_")] = []string{kv.Value.String()}
+		}
 		if len(sampleLabels) > 0 {
 			s.Label = sampleLabels
 		}
 
 		if profileType.ReportValues {
-			sum := int64(0)
-			for _, t := range traceInfo.Values {
-				sum += t
+			// One value per event and sample type, in event order
+			width := len(profileType.SampleTypes)
+			for i, v := range traceInfo.Values {
+				b.AddValue(i%width, v, s)
 			}
-			b.AddValue(sum, s)
 		} else {
-			b.AddValue(int64(len(traceInfo.Timestamps)), s)
+			b.AddValue(0, int64(len(traceInfo.Timestamps)), s)
 		}
 
 		for i := range traceInfo.Frames {
@@ -319,8 +329,11 @@ func (p *PPROFReporter) createProfile(resourceKey samples.ResourceKey, profileTy
 		}
 		_, ls := b.Target.Labels()
 		metric := discovery.MetricValueProcessCPU
-		if profileType.ReportValues {
+		switch sampleType := profileType.SampleTypes[0].Type; {
+		case sampleType == "off_cpu":
 			metric = discovery.MetricValueOffCPU
+		case strings.HasPrefix(sampleType, "gpu_"):
+			metric = discovery.MetricValueGPU
 		}
 
 		builder := labels.NewBuilder(ls)

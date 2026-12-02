@@ -19,8 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/ebpf-profiler/libpf/pfelf"
 
+	"github.com/prometheus/common/model"
 	"go.opentelemetry.io/ebpf-profiler/libpf"
 	"go.opentelemetry.io/ebpf-profiler/reporter/samples"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 var profileTypeSampling = &samples.TypeMetadata{
@@ -804,4 +806,51 @@ func (s symbolizer) ResolveAddress(file libpf.FileID, addr uint64) (irsymcache.S
 
 func (s symbolizer) Cleanup() {
 
+}
+
+func TestPPROFReporter_GPUProfile(t *testing.T) {
+	// Memory copies: their GPU time and bytes, one profile with two sample types
+	profileType := &samples.TypeMetadata{
+		SampleTypes: []samples.SampleType{
+			{Type: "gpu_mem_time", Unit: "nanoseconds"},
+			{Type: "gpu_mem_bytes", Unit: "bytes"},
+		},
+		ReportValues: true,
+		AppendValues: func(dst []int64, meta *samples.TraceEventMeta) []int64 {
+			return append(dst, int64(meta.ContextValues[0]), int64(meta.ContextValues[1]))
+		},
+	}
+	gpu := attribute.NewSet(
+		attribute.String("hw.id", "GPU-8c26093c"),
+		attribute.String("hw.name", "Tesla T4"),
+	)
+	rep := newReporter()
+	trace := &libpf.Trace{Frames: singleFrameTrace(libpf.KernelFrame, libpf.FrameMappingFile{}, 0x2000, "", "", 0)}
+	for _, values := range [][]uint64{{100, 4096}, {50, 1024}} {
+		require.NoError(t, rep.ReportTraceEvent(trace, &samples.TraceEventMeta{
+			PID:           123,
+			ProfileType:   profileType,
+			ContextValues: values,
+			SampleAttrs:   gpu,
+		}))
+	}
+
+	var profiles []PPROF
+	events := rep.traceEvents.WLock()
+	for key, rtp := range *events {
+		profiles = append(profiles, rep.createProfile(key, profileType, rtp.Events[profileType])...)
+	}
+	rep.traceEvents.WUnlock(&events)
+	require.Len(t, profiles, 1)
+	assert.Equal(t, "gpu", profiles[0].Labels.Get(model.MetricNameLabel))
+
+	p, err := profile.Parse(bytes.NewReader(profiles[0].Raw))
+	require.NoError(t, err)
+	require.Len(t, p.SampleType, 2)
+	assert.Equal(t, "gpu_mem_time", p.SampleType[0].Type)
+	assert.Equal(t, "gpu_mem_bytes", p.SampleType[1].Type)
+	require.Len(t, p.Sample, 1)
+	assert.Equal(t, []int64{150, 5120}, p.Sample[0].Value)
+	assert.Equal(t, []string{"GPU-8c26093c"}, p.Sample[0].Label["hw_id"])
+	assert.Equal(t, []string{"Tesla T4"}, p.Sample[0].Label["hw_name"])
 }

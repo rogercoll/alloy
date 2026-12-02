@@ -18,6 +18,7 @@ const (
 	labelServiceNameK8s   = "__meta_kubernetes_pod_annotation_pyroscope_io_service_name"
 	MetricValueProcessCPU = "process_cpu"
 	MetricValueOffCPU     = "offcpu"
+	MetricValueGPU        = "gpu"
 )
 
 type Target struct {

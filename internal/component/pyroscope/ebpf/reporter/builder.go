@@ -5,6 +5,7 @@ package reporter
 import (
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,18 +74,29 @@ func (b *ProfileBuilders) BuilderForSample(
 	var periodType *profile.ValueType
 	var period int64
 	var sampleTypeName string
-	if len(b.opt.ProfileType.SampleTypes) == 1 {
+	if len(b.opt.ProfileType.SampleTypes) > 0 {
 		sampleTypeName = b.opt.ProfileType.SampleTypes[0].Type
 	}
-	switch sampleTypeName {
-	case "off_cpu":
+	// Only the GPU profiles have more than one sample type, e.g. the time and
+	// bytes of memory copies
+	if len(b.opt.ProfileType.SampleTypes) > 1 && !strings.HasPrefix(sampleTypeName, "gpu_") {
+		return nil, fmt.Errorf("unsupported profile with %d sample types", len(b.opt.ProfileType.SampleTypes))
+	}
+	switch {
+	case strings.HasPrefix(sampleTypeName, "gpu_"):
+		// Measured values, already multiplied by the sample weight
+		for _, st := range b.opt.ProfileType.SampleTypes {
+			sampleType = append(sampleType, &profile.ValueType{Type: st.Type, Unit: st.Unit})
+		}
+		period = 1
+	case sampleTypeName == "off_cpu":
 		sampleType = []*profile.ValueType{{Type: "offcpu", Unit: "nanoseconds"}}
 		period = 1
-	case "events":
+	case sampleTypeName == "events":
 		sampleType = []*profile.ValueType{{Type: "uprobe", Unit: "count"}}
 		periodType = &profile.ValueType{Type: "uprobe", Unit: "count"}
 		period = 1
-	case "samples":
+	case sampleTypeName == "samples":
 		sampleType = []*profile.ValueType{{Type: cpuProfileType, Unit: "nanoseconds"}}
 		periodType = &profile.ValueType{Type: cpuProfileType, Unit: "nanoseconds"}
 		period = time.Second.Nanoseconds() / b.opt.SampleRate
@@ -251,14 +263,15 @@ func (p *ProfileBuilder) setSymbolizationFlags() {
 
 func (p *ProfileBuilder) NewSample(locSize int) *profile.Sample {
 	sample := p.p.samples.pop()
-	sample.Value = []int64{0}
+	sample.Value = make([]int64, len(p.Profile.SampleType))
 	sample.Location = make([]*profile.Location, 0, locSize)
 	p.Profile.Sample = append(p.Profile.Sample, sample)
 	return sample
 }
 
-func (p *ProfileBuilder) AddValue(v int64, sample *profile.Sample) {
-	sample.Value[0] += v * p.Profile.Period
+// AddValue adds v to the sample's value of the i-th sample type
+func (p *ProfileBuilder) AddValue(i int, v int64, sample *profile.Sample) {
+	sample.Value[i] += v * p.Profile.Period
 }
 
 func (p *ProfileBuilder) Location(m *profile.Mapping, addr libpf.AddressOrLineno, name libpf.String, line libpf.SourceLineno) (*profile.Location, bool) {

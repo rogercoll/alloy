@@ -9,6 +9,7 @@ import (
 
 	otelcomponent "go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/extension"
+	"go.opentelemetry.io/ebpf-profiler/probes/gpu"
 	"go.opentelemetry.io/ebpf-profiler/probes/kprobe"
 	"go.opentelemetry.io/ebpf-profiler/probes/offcpu"
 	"go.opentelemetry.io/ebpf-profiler/tracer"
@@ -47,6 +48,13 @@ func (args *Arguments) probes(ctx context.Context) ([]tracer.Probe, error) {
 		p, err := newProbe(ctx, offcpu.NewFactory(), &offcpu.Config{Threshold: args.OffCPUThreshold})
 		if err != nil {
 			return nil, fmt.Errorf("off-cpu probe: %w", err)
+		}
+		probes = append(probes, p)
+	}
+	if args.GPUProbe {
+		p, err := newProbe(ctx, gpu.NewFactory(), &gpu.Config{})
+		if err != nil {
+			return nil, fmt.Errorf("gpu probe: %w", err)
 		}
 		probes = append(probes, p)
 	}

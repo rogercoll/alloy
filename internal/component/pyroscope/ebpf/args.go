@@ -23,6 +23,7 @@ type Arguments struct {
 	GoEnabled                bool                   `alloy:"go_enabled,attr,optional"`
 	Demangle                 string                 `alloy:"demangle,attr,optional"`
 	OffCPUThreshold          float64                `alloy:"off_cpu_threshold,attr,optional"`
+	GPUProbe                 bool                   `alloy:"gpu_probe,attr,optional"`
 	BPFFSRoot                string                 `alloy:"bpf_fs_root,attr,optional"`
 	OBIProcessContextEnabled bool                   `alloy:"obi_process_context_enabled,attr,optional"`
 	LoadProbe                bool                   `alloy:"load_probe,attr,optional"`
