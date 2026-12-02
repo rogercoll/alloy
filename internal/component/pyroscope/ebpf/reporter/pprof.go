@@ -81,9 +81,12 @@ func (p *PPROFReporter) ReportTraceEvent(trace *libpf.Trace, meta *samples.Trace
 	if meta.ProfileType == nil {
 		return fmt.Errorf("skip reporting trace: profile type is nil")
 	}
+	// Each pprof profile has a single sample type, see ProfileBuilders.BuilderForSample
+	if n := len(meta.ProfileType.SampleTypes); n != 1 {
+		return fmt.Errorf("skip reporting trace: %d sample types, expected 1", n)
+	}
 
 	key := samples.ResourceKey{
-		APMServiceName: meta.APMServiceName,
 		ContainerID:    meta.ContainerID,
 		PID:            int64(meta.PID),
 		ExecutablePath: meta.ExecutablePath,
@@ -114,14 +117,14 @@ func (p *PPROFReporter) ReportTraceEvent(trace *libpf.Trace, meta *samples.Trace
 	}
 	if events, exists := rtp.Events[meta.ProfileType][sampleKey]; exists {
 		events.Timestamps = append(events.Timestamps, uint64(meta.Timestamp))
-		events.Values = append(events.Values, meta.Value)
+		events.Values = meta.ProfileType.AppendValues(events.Values, meta)
 		return nil
 	}
 
 	rtp.Events[meta.ProfileType][sampleKey] = &samples.TraceEvents{
 		Frames:     trace.Frames,
 		Timestamps: []uint64{uint64(meta.Timestamp)},
-		Values:     []int64{meta.Value},
+		Values:     meta.ProfileType.AppendValues(nil, meta),
 		Labels:     trace.CustomLabels,
 	}
 	return nil
@@ -211,10 +214,10 @@ func (p *PPROFReporter) createProfile(resourceKey samples.ResourceKey, profileTy
 		if p.cfg.PIDLabel {
 			sampleLabels["pid"] = []string{strconv.FormatInt(resourceKey.PID, 10)}
 		}
-		if sampleKey.SpanID != libpf.InvalidAPMSpanID {
+		if sampleKey.SpanID != libpf.InvalidSpanID {
 			sampleLabels["span_id"] = []string{hex.EncodeToString(sampleKey.SpanID[:])}
 		}
-		if sampleKey.TraceID != libpf.InvalidAPMTraceID {
+		if sampleKey.TraceID != libpf.InvalidTraceID {
 			sampleLabels["trace_id"] = []string{hex.EncodeToString(sampleKey.TraceID[:])}
 		}
 		if len(sampleLabels) > 0 {
