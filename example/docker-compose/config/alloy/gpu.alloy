@@ -1,0 +1,134 @@
+// Profile the CPU, off-CPU and NVIDIA GPU work of the local processes and
+// forward the profiles to Pyroscope. Run Alloy as root, and the GPU workloads
+// with the CUDA agent:
+//
+//   CUDA_INJECTION64_PATH=/path/to/libcudaprofiling.so python3 train.py
+//
+// gpu_probe is experimental.
+
+discovery.process "local" {
+	// Short-lived processes, such as training jobs, are found sooner
+	refresh_interval = "5s"
+}
+
+// Name each process after its executable (process.executable.name), where
+// pyroscope.ebpf would otherwise report service_name="unspecified": no
+// service_name, Kubernetes or Docker labels.
+discovery.relabel "service_name" {
+	targets = discovery.process.local.targets
+
+	rule {
+		source_labels = [
+			"service_name",
+			"__meta_kubernetes_namespace",
+			"__meta_docker_container_name",
+			"__meta_process_exe",
+		]
+		separator    = ";"
+		regex        = ";;;(?:.*/)?([^/]+)"
+		target_label = "service_name"
+	}
+}
+
+pyroscope.ebpf "default" {
+	targets    = discovery.relabel.service_name.output
+	forward_to = [pyroscope.write.pyroscope.receiver]
+	gpu_probe  = true
+	// A stack for 1% of context switches: recording every switch slowed an
+	// LLM inference worker by ~17%
+	off_cpu_threshold = 0.01
+	demangle          = "simplified"
+}
+
+pyroscope.write "pyroscope" {
+	endpoint {
+		url = string.format(
+			"http://%s",
+			coalesce(sys.env("PYROSCOPE_HOST"), "localhost:4040"),
+		)
+	}
+}
+
+// Beyla (OBI): CUDA calls, GPU device and process metrics, and HTTP and GenAI
+// metrics and traces. Needs BEYLA_GPU_DEVICE_METRICS_INTERVAL=10s and
+// OTEL_EBPF_INSTRUMENT_CUDA=on in Alloy's environment. Change the names,
+// ports and paths to your services.
+beyla.ebpf "gpu" {
+	// The CUDA agent exports OTLP metrics itself (CUDAPROFILING_METRICS=otlp):
+	// keep reporting its processes, and don't count those exports as requests
+	routes {
+		ignored_patterns = ["/v1/metrics"]
+	}
+
+	discovery {
+		exclude_otel_instrumented_services = false
+
+		instrument {
+			name       = "inference"
+			open_ports = "18080"
+		}
+
+		instrument {
+			name     = "training"
+			exe_path = "*/train"
+		}
+	}
+
+	metrics {
+		features         = ["application", "gpu"]
+		instrumentations = ["http", "genai", "gpu"]
+	}
+
+	traces {
+		instrumentations = ["http", "genai"]
+	}
+
+	ebpf {
+		populate_trace_context = true
+
+		// Self-hosted inference servers with an OpenAI-compatible API
+		payload_extraction {
+			http {
+				openai_compatible {
+					enabled = true
+
+					gateway {
+						host     = "127.0.0.1"
+						port     = 18080
+						provider = "custom"
+					}
+				}
+			}
+		}
+	}
+
+	output {
+		traces = [otelcol.exporter.otlp.tempo.input]
+	}
+}
+
+prometheus.scrape "gpu" {
+	targets         = beyla.ebpf.gpu.targets
+	honor_labels    = true
+	scrape_interval = "10s"
+	forward_to      = [prometheus.remote_write.mimir.receiver]
+}
+
+prometheus.remote_write "mimir" {
+	endpoint {
+		url = string.format(
+			"http://%s/api/v1/push",
+			coalesce(sys.env("REMOTE_WRITE_HOST"), "localhost:9009"),
+		)
+	}
+}
+
+otelcol.exporter.otlp "tempo" {
+	client {
+		endpoint = coalesce(sys.env("TEMPO_HOST"), "localhost:4317")
+
+		tls {
+			insecure = true
+		}
+	}
+}

@@ -46,6 +46,23 @@ docker compose --profile=alloy up --build -d
 docker compose --profile=alloy down
 ```
 
+## GPU profiling
+
+The [GPU example configuration](./config/alloy/gpu.alloy) profiles the CPU,
+off-CPU and NVIDIA GPU work of the local processes with `pyroscope.ebpf` and
+sends it to Pyroscope. Run it locally as root, since eBPF needs it, and start
+the GPU workloads with the CUDA agent:
+
+```bash
+sudo alloy run config/alloy/gpu.alloy
+CUDA_INJECTION64_PATH=/path/to/libcudaprofiling.so python3 train.py
+```
+
+The GPU profiles appear in Pyroscope under the `gpu` profile types, and
+Beyla's CUDA, GPU and GenAI metrics and traces in Mimir and Tempo. Set
+`BEYLA_GPU_DEVICE_METRICS_INTERVAL=10s` and `OTEL_EBPF_INSTRUMENT_CUDA=on` in
+Alloy's environment. The GPU probe and Beyla's GPU metrics are experimental.
+
 ## Visualizing
 
 To visualize Alloy data in Grafana, open <http://localhost:3000> in a web
