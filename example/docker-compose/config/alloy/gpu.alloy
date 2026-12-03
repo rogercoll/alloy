@@ -38,6 +38,10 @@ pyroscope.ebpf "default" {
 	// LLM inference worker by ~17%
 	off_cpu_threshold = 0.01
 	demangle          = "simplified"
+
+	// A pid label on every sample, to tell processes and runs of one service
+	// apart. Undocumented option of pyroscope.ebpf.
+	pid_label = true
 }
 
 pyroscope.write "pyroscope" {
