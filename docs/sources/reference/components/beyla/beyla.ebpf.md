@@ -193,6 +193,8 @@ You can use the following blocks with `beyla.ebpf`:
 | [`ebpf`][ebpf]                                                         | Configures eBPF-specific settings.                                                                 | no       |
 | `ebpf` > [`payload_extraction`][payload extraction]                    | Configures HTTP payload extraction for protocol-aware parsing.                                     | no       |
 | `ebpf` > `payload_extraction` > `http` > [`openai`][openai payload extraction] | Configures OpenAI payload extraction.                                                      | no       |
+| `ebpf` > `payload_extraction` > `http` > [`openai_compatible`][openai_compatible payload extraction] | Configures payload extraction for self-hosted OpenAI-compatible servers. | no       |
+| `ebpf` > `payload_extraction` > `http` > `openai_compatible` > [`gateway`][openai_compatible gateway] | A self-hosted OpenAI-compatible server to parse. | no       |
 | `ebpf` > `payload_extraction` > `http` > [`anthropic`][anthropic payload extraction] | Configures Anthropic payload extraction.                                             | no       |
 | `ebpf` > `payload_extraction` > `http` > [`gemini`][gemini payload extraction] | Configures Gemini payload extraction.                                                      | no       |
 | `ebpf` > `payload_extraction` > `http` > [`bedrock`][bedrock payload extraction] | Configures AWS Bedrock payload extraction.                                               | no       |
@@ -246,6 +248,8 @@ You can use the following blocks with `beyla.ebpf`:
 [ebpf]: #ebpf
 [payload extraction]: #payload_extraction
 [openai payload extraction]: #openai
+[openai_compatible payload extraction]: #openai_compatible
+[openai_compatible gateway]: #gateway
 [maps config]: #maps_config
 [anthropic payload extraction]: #anthropic
 [gemini payload extraction]: #gemini
@@ -749,6 +753,24 @@ The `payload_extraction` block configures protocol-aware HTTP payload parsing.
 | `enabled` | `bool` | Enable OpenAI payload extraction parsing. | `false` | no       |
 
 When enabled, Beyla parses supported OpenAI HTTP payloads and can enrich traces with GenAI-related attributes.
+
+###### `openai_compatible`
+
+| Name      | Type   | Description                                                   | Default | Required |
+|-----------|--------|---------------------------------------------------------------|---------|----------|
+| `enabled` | `bool` | Enable payload extraction for OpenAI-compatible servers.      | `false` | no       |
+
+Parses the payloads of self-hosted servers with an OpenAI-compatible API, such as vLLM, TGI or a custom inference server, listed in `gateway` blocks.
+
+###### `gateway`
+
+The `gateway` block can be repeated, once per server.
+
+| Name       | Type     | Description                                         | Default | Required |
+|------------|----------|-----------------------------------------------------|---------|----------|
+| `host`     | `string` | Host of the server, for example `127.0.0.1`.        |         | yes      |
+| `port`     | `number` | Port of the server.                                 |         | no       |
+| `provider` | `string` | Provider name reported in the GenAI attributes.     |         | no       |
 
 ###### `anthropic`
 
